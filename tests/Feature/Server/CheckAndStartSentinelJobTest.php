@@ -178,3 +178,23 @@ it('does not restart a starting Sentinel whose API does not answer yet', functio
 
     (new CheckAndStartSentinelJob($this->server))->handle();
 });
+
+it('replaces an outdated Sentinel that has no push status endpoint', function () {
+    $this->server->forceFill(['sentinel_updated_at' => now()])->save();
+    fakeRemoteProcesses([
+        '*docker ps*' => Process::result(output: 'running Up 2 hours (healthy)'),
+        // Run the job's own `sh -c` script with curl standing in for Sentinel 0.0.21:
+        // /api/version answers, /api/push-status does not exist, so curl -f exits 22.
+        '*api/version*' => function ($process) {
+            preg_match("/docker exec coolify-sentinel sh -c '([^']*)'/", remoteProcessScript($process), $script);
+            expect($script)->toHaveCount(2);
+            $curl = 'curl() { case "$*" in *api/version*) printf 0.0.21 ;; *) return 22 ;; esac; };';
+            exec('TOKEN=t sh -c '.escapeshellarg($curl.' '.$script[1]).' 2>&1', $output, $exitCode);
+
+            return Process::result(output: implode("\n", $output), exitCode: $exitCode);
+        },
+    ]);
+    StartSentinel::shouldRun()->once()->withArgs(fn ($server, $restart, $version) => $restart === true && $version === '1.0.0');
+
+    (new CheckAndStartSentinelJob($this->server))->handle();
+});

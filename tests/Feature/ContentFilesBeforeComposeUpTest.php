@@ -630,6 +630,9 @@ test('the server file sync checks all file storages with one server command', fu
     $second = contentFilesVolume($this->application, 'conf/worker.conf');
     $directory = contentFilesVolume($this->application, 'data/cache', ['content' => null]);
     fakeContentFilesServer([$first->fs_path => 'file', $second->fs_path => 'file', $directory->fs_path => 'directory']);
+    // A server with no pinned host key scans it first (SshMultiplexingHelper::learnHostKey()), which is a second
+    // server command that this test does not count. Pin one, as a server has once its key is learned.
+    $this->server->settings->forceFill(['ssh_host_key' => 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKgKlP9E2JBLjQ8DDxZUaI5vOJlvo8Uv06UAyqDbyC2I'])->save();
 
     getFilesystemVolumesFromServer($this->application->fresh());
 

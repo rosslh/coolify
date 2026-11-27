@@ -50,7 +50,9 @@ beforeEach(function () {
         'team_id' => $this->team->id,
         'private_key_id' => $privateKey->id,
     ]);
-    $this->server->settings()->update(['is_reachable' => true, 'is_usable' => true]);
+    // A pinned host key, as a server has once its key is learned: without one, the first SSH command scans
+    // it (SshMultiplexingHelper::learnHostKey()) and takes the first faked process result meant for the browser.
+    $this->server->settings()->update(['is_reachable' => true, 'is_usable' => true, 'ssh_host_key' => 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKgKlP9E2JBLjQ8DDxZUaI5vOJlvo8Uv06UAyqDbyC2I']);
 
     StandaloneDocker::withoutEvents(function () {
         $this->destination = StandaloneDocker::firstOrCreate(

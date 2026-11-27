@@ -532,14 +532,22 @@ it('gates a rollback to the commit of a blocked deployment', function () {
     deployGatePolicy();
     ScanImage::shouldRun()->never();
     // The blocked image stays tagged on the server, so it is in the rollback list. That alone does not count.
-    GetRollbackImages::shouldNotRun();
+    // GetRollbackImages::shouldNotRun() cannot fake this action: its static allows() clashes with Mockery's, so the
+    // mock does not implement MockInterface and laravel-actions' AsFake throws a TypeError. Record any resolution instead.
+    $rollbackImagesResolved = false;
+    app()->bind(GetRollbackImages::class, function () use (&$rollbackImagesResolved) {
+        $rollbackImagesResolved = true;
+
+        return new GetRollbackImages;
+    });
     $blocked = deployGatePreviousDeployment('gate-blocked', ApplicationDeploymentStatus::FAILED, attributes: [
         'scan_gate_result' => ['blocked' => true, 'scan_ran' => true, 'error' => null, 'count' => 1, 'headline' => DEPLOY_GATE_HEADLINE, 'top' => []],
     ]);
     deployGateStoredScan([deployGateFindingRow()], ['deployment_queue_id' => $blocked->id]);
     $job = deployGateJob(['rollback' => true]);
 
-    expect(deployGateBlocked($job)->getMessage())->toBe(DEPLOY_GATE_HEADLINE);
+    expect(deployGateBlocked($job)->getMessage())->toBe(DEPLOY_GATE_HEADLINE)
+        ->and($rollbackImagesResolved)->toBeFalse();
 });
 
 it('gates a rollback to a commit that a finished deployment of another application ran', function () {

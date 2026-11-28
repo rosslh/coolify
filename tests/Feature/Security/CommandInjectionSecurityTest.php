@@ -982,9 +982,9 @@ describe('service application lifecycle command escaping', function () {
         $compose = '--project-directory '.escapeshellarg($service->workdir()).' -f '.escapeshellarg($service->workdir().'/docker-compose.yml').' --project-name '.escapeshellarg($service->uuid);
         expect($script)
             ->toContain("docker compose {$compose} pull ".escapeshellarg($payload).' < /dev/null')
-            ->toContain("docker compose {$compose} up -d --no-deps ".escapeshellarg($payload).' < /dev/null')
+            ->toContain("docker compose {$compose} up -d --no-deps --timeout 30 ".escapeshellarg($payload).' < /dev/null')
             ->not->toContain("pull {$payload}")
-            ->not->toContain("--no-deps {$payload}");
+            ->not->toContain("--timeout 30 {$payload}");
     });
 
     test('predefined network connect command escapes the container name', function () {

@@ -61,6 +61,7 @@ class DeployServiceApplication
         if ($forceRebuild) {
             $upCommand .= ' --build';
         }
+        $upCommand .= ComposeStopTimeout::option($service->docker_compose, $composeServiceName);
         if ($connectToPredefinedNetwork) {
             $upCommand .= ' --no-start';
         }

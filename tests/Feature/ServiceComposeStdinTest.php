@@ -207,7 +207,7 @@ it('connects a single service container to the predefined network before it star
 
     $calls = runServiceScriptLikeSsh(RemoteProcessCommand::read(DeployServiceApplication::run($service->applications()->firstOrFail())), $this->stubDirectory);
 
-    $create = serviceComposeCallIndex($calls, ' compose ', ' up -d --no-deps --no-start app');
+    $create = serviceComposeCallIndex($calls, ' compose ', ' up -d --no-deps --timeout 30 --no-start app');
     $connect = serviceComposeCallIndex($calls, "docker network connect --alias app-{$service->uuid} coolify app-{$service->uuid}");
     $start = serviceComposeCallIndex($calls, "docker start app-{$service->uuid}");
     expect($connect)->toBeGreaterThan($create)->toBeLessThan($start);

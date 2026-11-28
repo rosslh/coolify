@@ -72,10 +72,11 @@ class StartService
             $commands = array_merge($commands, self::removeContainersWithRemovedVolumesCommands($service));
         }
         $commands[] = 'echo Starting service.';
+        $stopTimeout = ComposeStopTimeout::option($service->docker_compose);
         if (data_get($service, 'connect_to_docker_network')) {
             // Connect the created containers to the predefined network before they start. A container
             // that needs this network during a service_healthy wait never gets it after `up -d`.
-            $commands[] = "{$compose} up -d --remove-orphans --force-recreate --build --no-start < /dev/null";
+            $commands[] = "{$compose} up -d --remove-orphans --force-recreate --build{$stopTimeout} --no-start < /dev/null";
             $composeServices = data_get(parseDockerComposeYaml(data_get($service, 'docker_compose', '')), 'services', []);
             foreach ($composeServices as $serviceName => $serviceConfig) {
                 if ($command = self::predefinedNetworkConnectCommand($service, $serviceName, $serviceConfig)) {
@@ -84,7 +85,7 @@ class StartService
             }
             $commands[] = "{$compose} start < /dev/null";
         } else {
-            $commands[] = "{$compose} up -d --remove-orphans --force-recreate --build < /dev/null";
+            $commands[] = "{$compose} up -d --remove-orphans --force-recreate --build{$stopTimeout} < /dev/null";
         }
         $commands[] = "docker network connect $service->uuid coolify-proxy >/dev/null 2>&1 || true";
         $commands = array_merge($commands, $this->logDrainNetworkConnectCommands($service));

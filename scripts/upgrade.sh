@@ -88,12 +88,20 @@ ensure_coolify_network() {
 }
 
 # Pull an image. Retry with backoff, because the registry can rate limit many instances that pull at the same time.
+# If the registry refuses the host's stored login, try once without it (see pull_image_without_login).
 pull_image() {
     local image="$1"
     local attempt=1
     local max_attempts=5
     local delay=15
-    until docker pull "$image" >>"$LOGFILE" 2>&1; do
+    local output
+    local tried_without_login=false
+    until output=$(docker pull "$image" 2>&1); do
+        printf '%s\n' "$output" >>"$LOGFILE"
+        if [ "$tried_without_login" = false ] && grep -qiE 'denied|unauthorized' <<<"$output"; then
+            tried_without_login=true
+            pull_image_without_login "$image" && return 0
+        fi
         if [ "$attempt" -ge "$max_attempts" ]; then
             return 1
         fi
@@ -103,6 +111,24 @@ pull_image() {
         attempt=$((attempt + 1))
         delay=$((delay * 2))
     done
+    printf '%s\n' "$output" >>"$LOGFILE"
+}
+
+# A registry login in /root/.docker/config.json that the registry no longer
+# accepts (an expired ghcr.io personal access token, for example) makes the
+# registry refuse even public images such as the helper. Pull once with an
+# empty DOCKER_CONFIG, which uses none of the logins in config.json and leaves
+# the file untouched. A private image still fails here.
+pull_image_without_login() {
+    local image="$1"
+    local config_dir
+    config_dir=$(mktemp -d) || return 1
+    log "Registry refused $image. Trying once without the stored registry logins..."
+    echo "     Registry refused the pull. Trying once without stored registry logins..."
+    DOCKER_CONFIG="$config_dir" docker pull "$image" >>"$LOGFILE" 2>&1
+    local result=$?
+    rm -rf -- "$config_dir"
+    return $result
 }
 
 echo ""

@@ -85,6 +85,27 @@ class OidcProvider extends AbstractProvider implements ProviderInterface
             .'&'.http_build_query($extra, '', '&', $this->encodingType);
     }
 
+    /**
+     * Socialite removes the stored state before comparing it, so a callback from an older login attempt
+     * (another tab) would also end the latest one. Remove the state only when it matches.
+     */
+    protected function hasInvalidState(): bool
+    {
+        if ($this->isStateless()) {
+            return false;
+        }
+
+        $expected = $this->request->session()->get('state');
+        $actual = $this->request->input('state');
+        if (! is_string($expected) || $expected === '' || ! is_string($actual) || ! hash_equals($expected, $actual)) {
+            return true;
+        }
+
+        $this->request->session()->forget('state');
+
+        return false;
+    }
+
     protected function getTokenUrl(): string
     {
         return $this->resolveDiscovery()->tokenEndpoint;

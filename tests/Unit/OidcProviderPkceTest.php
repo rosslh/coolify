@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
 use Illuminate\Support\Carbon;
+use Laravel\Socialite\Two\InvalidStateException;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
@@ -156,4 +157,22 @@ it('keeps only the flow values of the latest oidc login attempt', function () {
 
     expect(array_keys($session->get('oidc.nonce')))->toBe(['second-state'])
         ->and(array_keys($session->get('oidc.code_verifier')))->toBe(['second-state']);
+});
+
+it('lets the latest login attempt finish after an older one returns, and accepts its state once', function () {
+    $session = oidc_provider_session();
+    oidc_provider(oidc_provider_request($session))->authUrlForState('latest-state');
+    $session->put('state', 'latest-state');
+
+    expect(fn () => oidc_provider(oidc_provider_request($session, 'older-state'))->user())
+        ->toThrow(InvalidStateException::class);
+
+    // The latest attempt gets past the state check: it fails only on this empty token response.
+    $latest = oidc_provider(oidc_provider_request($session, 'latest-state'));
+    $latest->setHttpClient(new Client(['handler' => new MockHandler([new Response(200, [], '{}')])]));
+    expect(fn () => $latest->user())
+        ->toThrow(OidcException::class, 'OIDC token endpoint did not return required tokens.');
+
+    expect(fn () => oidc_provider(oidc_provider_request($session, 'latest-state'))->user())
+        ->toThrow(InvalidStateException::class);
 });

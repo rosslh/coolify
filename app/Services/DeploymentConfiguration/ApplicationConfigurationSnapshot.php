@@ -194,7 +194,7 @@ class ApplicationConfigurationSnapshot
         return [
             $this->item('docker_registry_image_name', 'Docker image', $this->application->docker_registry_image_name, 'redeploy'),
             $this->item('docker_registry_image_tag', 'Docker image tag or hash', $this->application->docker_registry_image_tag, 'redeploy'),
-            $this->item('start_command', 'Start command', $this->application->start_command, 'redeploy'),
+            $this->item('start_command', 'Start command', $this->application->start_command, $this->startCommandImpact()),
             $this->item('pre_deployment_command', 'Pre-deployment command', $this->application->pre_deployment_command, 'redeploy'),
             $this->item('pre_deployment_command_container', 'Pre-deployment command container', $this->application->pre_deployment_command_container, 'redeploy'),
             $this->item('post_deployment_command', 'Post-deployment command', $this->application->post_deployment_command, 'redeploy'),
@@ -222,6 +222,14 @@ class ApplicationConfigurationSnapshot
             ...$this->healthCheckItems(),
             ...$this->limitItems(),
         ];
+    }
+
+    /**
+     * Nixpacks and Railpack write the start command into the image, so a change needs a new build.
+     */
+    private function startCommandImpact(): string
+    {
+        return in_array($this->application->build_pack, ['nixpacks', 'railpack'], true) ? 'build' : 'redeploy';
     }
 
     /**

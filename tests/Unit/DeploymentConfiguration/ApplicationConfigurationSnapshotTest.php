@@ -235,6 +235,35 @@ it('classifies runtime options as redeploy-only and custom nginx configuration a
     expect($application->refresh()->pendingDeploymentConfigurationDiff()->requiresBuild())->toBeTrue();
 });
 
+it('needs a build for a changed start command only when the build pack writes it into the image', function (string $buildPack, bool $requiresBuild) {
+    $application = snapshotTestApplication(['build_pack' => $buildPack]);
+    markSnapshotTestApplicationDeployed($application);
+
+    $application->update(['start_command' => 'npm run start:prod']);
+    $diff = $application->refresh()->pendingDeploymentConfigurationDiff();
+
+    expect($diff->isChanged())->toBeTrue()
+        ->and($diff->requiresBuild())->toBe($requiresBuild);
+})->with([
+    'nixpacks' => ['nixpacks', true],
+    'railpack' => ['railpack', true],
+    'dockerfile' => ['dockerfile', false],
+]);
+
+it('does not report an unchanged start command as a change against a snapshot from before it needed a build', function () {
+    $application = snapshotTestApplication(['build_pack' => 'railpack'])->refresh();
+    $previousSnapshot = $application->deploymentConfigurationSnapshot();
+    data_set(
+        $previousSnapshot,
+        'sections.runtime.items',
+        collect(data_get($previousSnapshot, 'sections.runtime.items'))
+            ->map(fn (array $item): array => $item['key'] === 'start_command' ? [...$item, 'impact' => 'redeploy'] : $item)
+            ->all(),
+    );
+
+    expect(app(ConfigurationDiffer::class)->diff($previousSnapshot, $application->deploymentConfigurationSnapshot())->isChanged())->toBeFalse();
+});
+
 it('keeps Docker run options compatible with older build-section snapshots', function () {
     $application = snapshotTestApplication(['custom_docker_run_options' => '--init'])->refresh();
     $previousSnapshot = $application->deploymentConfigurationSnapshot();

@@ -6840,6 +6840,42 @@ COPY ./nginx.conf /etc/nginx/conf.d/default.conf
         return $instructions;
     }
 
+    /**
+     * With "# check=error=true", BuildKit fails the build for an ARG named like a secret. The Dockerfiles
+     * that Rails generates have this line. Coolify adds ARGs that the Dockerfile did not ask for, so skip
+     * that one check and keep the others.
+     *
+     * @param  Collection<int, string>  $dockerfile
+     * @return Collection<int, string>
+     */
+    private function allowSecretArgsInBuildChecks(Collection $dockerfile): Collection
+    {
+        foreach ($dockerfile as $index => $line) {
+            // Parser directives end at the first line that is not one. BuildKit reads a value up to the first space.
+            if (preg_match('/^#\s*(syntax|escape|check)\s*=\s*(\S+)/i', $line, $directive) !== 1) {
+                break;
+            }
+            if (strtolower($directive[1]) !== 'check') {
+                continue;
+            }
+
+            [$skip, $others] = collect(explode(';', $directive[2]))
+                ->partition(fn (string $option): bool => str_starts_with($option, 'skip='));
+            $skipped = $skip->flatMap(fn (string $option): array => explode(',', substr($option, 5)))->filter();
+
+            if ($others->contains(fn (string $option): bool => preg_match('/^error=(1|t|true)$/i', $option) === 1)
+                && ! $skipped->contains('all')) {
+                $rules = $skipped->push('SecretsUsedInArgOrEnv')->unique()->implode(',');
+
+                return $dockerfile->put($index, '# check='.$others->prepend("skip={$rules}")->implode(';'));
+            }
+
+            break;
+        }
+
+        return $dockerfile;
+    }
+
     private function add_build_env_variables_to_dockerfile()
     {
         if ($this->dockerSecretsSupported) {
@@ -6939,6 +6975,7 @@ COPY ./nginx.conf /etc/nginx/conf.d/default.conf
 
         // Insert ARGs after each FROM instruction (in reverse order to maintain correct line numbers)
         if ($argsToInsert->isNotEmpty()) {
+            $dockerfile = $this->allowSecretArgsInBuildChecks($dockerfile);
             foreach (array_reverse($fromLines) as $fromLineIndex) {
                 // Insert all ARGs after this FROM instruction
                 foreach ($argsToInsert->reverse() as $arg) {
@@ -7176,6 +7213,7 @@ COPY ./nginx.conf /etc/nginx/conf.d/default.conf
             }
 
             if ($totalAdded > 0) {
+                $dockerfile_lines = $this->allowSecretArgsInBuildChecks($dockerfile_lines);
                 $dockerfile_base64 = base64_encode($dockerfile_lines->implode("\n"));
                 $this->execute_remote_command([
                     executeInDocker($this->deployment_uuid, "echo '{$dockerfile_base64}' | base64 -d | tee {$fullDockerfilePath} > /dev/null"),

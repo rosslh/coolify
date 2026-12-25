@@ -106,6 +106,15 @@ test('compose deployments inject build args for Dockerfiles inside the repositor
     'custom Dockerfile in a parent folder' => [['context' => 'services/api', 'dockerfile' => '../docker/api.Dockerfile'], '', 'services/docker/api.Dockerfile'],
 ]);
 
+test('compose deployments skip the secret name check for the ARGs they add to a Dockerfile that turns build checks into errors', function () {
+    $dockerfile = composeDockerfile($this->basedir.'/Dockerfile');
+    file_put_contents($dockerfile, "# check=error=true\nFROM alpine\nRUN echo build\n");
+
+    runComposeArgInjection($this, '.', $this->basedir, ['API_TOKEN' => 'harmless-value']);
+
+    expect(file_get_contents($dockerfile))->toBe("# check=skip=SecretsUsedInArgOrEnv;error=true\nFROM alpine\nARG API_TOKEN\nRUN echo build");
+});
+
 test('compose deployments skip build contexts they cannot inspect locally', function (mixed $build, string $reason) {
     $dockerfile = composeDockerfile($this->basedir.'/Dockerfile');
 

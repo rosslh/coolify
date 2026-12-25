@@ -1194,6 +1194,32 @@ it('filters buildpack control vars from dockerfile arg injection', function () {
     expect($job->writtenDockerfile)->not->toContain('ARG RAILPACK_NODE_VERSION=');
 });
 
+it('skips the secret name check for the ARGs it adds to a Dockerfile that turns build checks into errors', function (string $header, string $expectedHeader) {
+    [$application, $server] = makeDeploymentControlVarFixture();
+    createApplicationEnvironmentVariable($application, ['key' => 'RAILS_MASTER_KEY', 'value' => 'harmless-value']);
+
+    [$job, $reflection] = makeControlVarFilteringJob($application, $server, [
+        'remote_secrets_cache' => [],
+        'saved_outputs' => ['dockerfile' => $header."FROM ruby:3.4-slim\nRUN true"],
+    ]);
+    invokeDeploymentJobMethod($job, $reflection, 'add_build_env_variables_to_dockerfile');
+
+    expect($job->writtenDockerfile)
+        ->toStartWith($expectedHeader.'FROM ruby:3.4-slim')
+        ->toContain('ARG RAILS_MASTER_KEY');
+})->with([
+    'the header Rails generates' => ["# syntax=docker/dockerfile:1\n# check=error=true\n\n", "# syntax=docker/dockerfile:1\n# check=skip=SecretsUsedInArgOrEnv;error=true\n\n"],
+    'another check skipped' => ["#check=skip=JSONArgsRecommended;error=true\n", "# check=skip=JSONArgsRecommended,SecretsUsedInArgOrEnv;error=true\n"],
+    'error before skip' => ["# check=error=true;skip=JSONArgsRecommended\n", "# check=skip=JSONArgsRecommended,SecretsUsedInArgOrEnv;error=true\n"],
+    'two skip lists' => ["# check=skip=JSONArgsRecommended;skip=StageNameCasing;error=true\n", "# check=skip=JSONArgsRecommended,StageNameCasing,SecretsUsedInArgOrEnv;error=true\n"],
+    'this check skipped' => ["# check=skip=SecretsUsedInArgOrEnv;error=true\n", "# check=skip=SecretsUsedInArgOrEnv;error=true\n"],
+    'all checks skipped' => ["# check=skip=all;error=true\n", "# check=skip=all;error=true\n"],
+    'warnings only' => ["# check=error=false\n", "# check=error=false\n"],
+    'a value that BuildKit cuts at the space' => ["# check=skip=JSONArgsRecommended, StageNameCasing;error=true\n", "# check=skip=JSONArgsRecommended, StageNameCasing;error=true\n"],
+    'a comment before the directive' => ["# Production image\n# check=error=true\n", "# Production image\n# check=error=true\n"],
+    'no directive' => ['', ''],
+]);
+
 it('passes dotted keys as Docker build secrets for Dockerfile builds', function () {
     [$application, $server] = makeDeploymentControlVarFixture([
         'build_pack' => 'dockerfile',

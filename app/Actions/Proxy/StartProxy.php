@@ -87,6 +87,12 @@ class StartProxy
                 "echo 'Creating required Docker Compose file.'",
                 "echo 'Pulling docker image.'",
                 serverDockerConfigPrefix($server)."docker compose -f $compose_file pull",
+            ]);
+            if ($server->needsProxyErrorPageContainer()) {
+                // Not in the proxy compose file, so its image is pulled here. A failed pull must not stop the proxy start.
+                $commands->push(serverDockerConfigPrefix($server).'docker pull -q '.Server::PROXY_ERROR_PAGE_IMAGE.' || true');
+            }
+            $commands = $commands->merge([
                 'if docker ps -a --format "{{.Names}}" | grep -q "^coolify-proxy$"; then',
                 "    echo 'Stopping and removing existing coolify-proxy.'",
                 '    '.dockerStopCommand(30, 'coolify-proxy', $server).' 2>/dev/null || true',

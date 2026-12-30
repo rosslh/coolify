@@ -54,11 +54,12 @@ function proxyRestartScript(string $sshUser, string $proxyType): string
 
 /**
  * Runs the script like SSH does (`bash -se`, script on stdin). The docker stub reports a running
- * coolify-proxy until it is removed, and fails `compose pull` like a rate-limited registry when $pullFails is true.
+ * coolify-proxy until it is removed, and fails `compose pull` like a rate-limited registry when $pullFails is true
+ * (the pull of the error page image when $errorPagePullFails is true).
  *
  * @return array{successful: bool, calls: list<string>}
  */
-function runProxyRestartScript(string $script, string $stubDirectory, bool $pullFails): array
+function runProxyRestartScript(string $script, string $stubDirectory, bool $pullFails, bool $errorPagePullFails = false): array
 {
     File::ensureDirectoryExists($stubDirectory);
     $log = "{$stubDirectory}/calls.log";
@@ -68,6 +69,8 @@ echo "docker $*" >> "$STUB_LOG"
 case " $* " in
   *" compose "*" pull "*)
     if [ "$STUB_PULL_FAILS" = 1 ]; then echo "toomanyrequests: You have reached your pull rate limit" >&2; exit 1; fi ;;
+  *" pull -q busybox:musl "*)
+    if [ "$STUB_ERROR_PAGE_PULL_FAILS" = 1 ]; then echo "toomanyrequests: You have reached your pull rate limit" >&2; exit 1; fi ;;
   *" ps "*"{{.Names}}"*)
     [ -e "$STUB_LOG.removed" ] || echo coolify-proxy ;;
   *" rm -f coolify-proxy "*)
@@ -88,6 +91,7 @@ SH);
         'PATH' => $stubDirectory.':'.getenv('PATH'),
         'STUB_LOG' => $log,
         'STUB_PULL_FAILS' => $pullFails ? '1' : '0',
+        'STUB_ERROR_PAGE_PULL_FAILS' => $errorPagePullFails ? '1' : '0',
     ], input: $script."\n", timeout: 30);
     $process->run();
 
@@ -117,4 +121,12 @@ it('replaces the proxy only after the image pull of a restart', function (string
         ->and($position('/^docker stop --time(out)?=30 coolify-proxy$/'))->toBeGreaterThan($position('/ pull$/'))
         ->and($position('/^docker rm -f coolify-proxy$/'))->toBeGreaterThan($position('/^docker stop --time(out)?=30 coolify-proxy$/'))
         ->and($position('/ up -d --wait --remove-orphans$/'))->toBeGreaterThan($position('/^docker rm -f coolify-proxy$/'));
+})->with(['root' => 'root', 'non-root' => 'deploy'])->with([ProxyTypes::TRAEFIK->value, ProxyTypes::CADDY->value]);
+
+it('replaces the proxy when only the pull of the error page image fails', function (string $sshUser, string $proxyType) {
+    $result = runProxyRestartScript(proxyRestartScript($sshUser, $proxyType), $this->stubDirectory, pullFails: false, errorPagePullFails: true);
+
+    expect($result['successful'])->toBeTrue()
+        ->and($result['calls'])->toContain('docker pull -q busybox:musl')
+        ->and(collect($result['calls'])->contains(fn (string $call): bool => str_ends_with($call, ' up -d --wait --remove-orphans')))->toBeTrue();
 })->with(['root' => 'root', 'non-root' => 'deploy'])->with([ProxyTypes::TRAEFIK->value, ProxyTypes::CADDY->value]);

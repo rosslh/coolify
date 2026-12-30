@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Proxy\StartProxy;
 use App\Enums\ProxyTypes;
 use App\Events\ProxyStatusChanged;
 use App\Events\ProxyStatusChangedUI;
@@ -231,7 +232,8 @@ it('keeps the page container for maintenance when a redirect URL replaces the ca
 
     $server->setupProxyErrorPageContainer();
 
-    expect(collect(maintenanceScriptLines())->contains(fn ($line) => str_contains($line, 'docker run -d --init --name coolify-proxy-error-pages')))->toBeTrue();
+    expect(collect(maintenanceScriptLines())->contains(fn ($line) => str_contains($line, 'docker run -d --init --name coolify-proxy-error-pages')))->toBeTrue()
+        ->and(StartProxy::startCommands($server)->implode("\n"))->toContain('docker pull -q busybox:musl');
 });
 
 it('does not touch Swarm servers', function () {

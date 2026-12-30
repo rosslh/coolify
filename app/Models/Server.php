@@ -991,6 +991,14 @@ class Server extends BaseModel
     }
 
     /**
+     * True when the catch-all or a maintenance page uses the error page container.
+     */
+    public function needsProxyErrorPageContainer(): bool
+    {
+        return $this->usesProxyErrorPage() || $this->maintenanceResources()->isNotEmpty();
+    }
+
+    /**
      * Writes 503.html and starts the error page container, or removes the container when
      * neither the catch-all nor a maintenance page uses it. Swarm servers are not supported.
      */
@@ -1001,7 +1009,8 @@ class Server extends BaseModel
         }
 
         $container = self::PROXY_ERROR_PAGE_CONTAINER;
-        if (! $this->usesProxyErrorPage() && $this->maintenanceResources()->isEmpty()) {
+        $image = self::PROXY_ERROR_PAGE_IMAGE;
+        if (! $this->needsProxyErrorPageContainer()) {
             instant_remote_process(["docker rm -f $container >/dev/null 2>&1 || true"], $this);
 
             return;
@@ -1018,7 +1027,10 @@ class Server extends BaseModel
             // Without --init, httpd runs as PID 1 and ignores SIGTERM, so each stop waits for SIGKILL.
             // Recreate a helper from an older version that has no init.
             "docker inspect -f '{{.HostConfig.Init}}' $container 2>/dev/null | grep -qx true || docker rm -f $container >/dev/null 2>&1 || true",
-            "docker start $container >/dev/null 2>&1 || docker run -d --init --name $container --network coolify --restart $restart --label coolify.managed=true -v $mount:/www:ro ".self::PROXY_ERROR_PAGE_IMAGE.' httpd -f -p 80 -h /www',
+            // docker start keeps the image the container was created from. Recreate a helper when the local tag
+            // points to another image. Without a local tag, docker prints an empty line and the helper stays.
+            "docker image inspect -f '{{.Id}}' $image 2>/dev/null | grep -qvxF -e '' -e \"$(docker inspect -f '{{.Image}}' $container 2>/dev/null)\" && docker rm -f $container >/dev/null 2>&1 || true",
+            "docker start $container >/dev/null 2>&1 || docker run -d --init --name $container --network coolify --restart $restart --label coolify.managed=true -v $mount:/www:ro $image httpd -f -p 80 -h /www",
             // A proxy on custom networks only must still reach the error page container.
             'docker network connect coolify coolify-proxy >/dev/null 2>&1 || true',
         ], $this);

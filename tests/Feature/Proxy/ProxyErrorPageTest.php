@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\Proxy\StartProxy;
 use App\Actions\Proxy\StopProxy;
 use App\Enums\ProxyTypes;
 use App\Events\ProxyStatusChanged;
@@ -148,7 +149,8 @@ it('starts the page container through sudo before it writes the catch-all', func
         ->and($catchAllLine)->toBeInt()
         ->and($runLine)->toBeLessThan($catchAllLine)
         // A helper created without --init keeps httpd as PID 1, which ignores SIGTERM, so it is recreated.
-        ->and($lines[$runLine - 1])->toBe("sudo bash -c 'docker inspect -f '\\''{{.HostConfig.Init}}'\\'' coolify-proxy-error-pages 2>/dev/null | grep -qx true || docker rm -f coolify-proxy-error-pages >/dev/null 2>&1 || true'")
+        ->and($lines[$runLine - 2])->toBe("sudo bash -c 'docker inspect -f '\\''{{.HostConfig.Init}}'\\'' coolify-proxy-error-pages 2>/dev/null | grep -qx true || docker rm -f coolify-proxy-error-pages >/dev/null 2>&1 || true'")
+        ->and($lines[$runLine - 1])->toBe("sudo bash -c 'docker image inspect -f '\\''{{.Id}}'\\'' busybox:musl 2>/dev/null | grep -qvxF -e '\\'''\\'' -e \"$(docker inspect -f '\\''{{.Image}}'\\'' coolify-proxy-error-pages 2>/dev/null)\" && docker rm -f coolify-proxy-error-pages >/dev/null 2>&1 || true'")
         ->and($lines[$runLine])->toBe('sudo docker start coolify-proxy-error-pages >/dev/null 2>&1 || sudo docker run -d --init --name coolify-proxy-error-pages --network coolify --restart unless-stopped --label coolify.managed=true -v /data/coolify/proxy/error-pages:/www:ro busybox:musl httpd -f -p 80 -h /www')
         ->and($lines)->toContain('sudo mkdir -p /data/coolify/proxy/error-pages && sudo find /data/coolify/proxy/error-pages -user root -exec chown -h cooluser:cooluser {} + && sudo chmod o-rwx /data/coolify/proxy/error-pages')
         // The page goes through scp, then sudo moves it into place.
@@ -160,6 +162,59 @@ it('starts the page container through sudo before it writes the catch-all', func
     'traefik' => [ProxyTypes::TRAEFIK->value, '/data/coolify/proxy//dynamic/default_redirect_503.yaml'],
     'caddy' => [ProxyTypes::CADDY->value, '/data/coolify/proxy/caddy/dynamic/default_redirect_503.caddy'],
 ]);
+
+it('recreates the page container only when the local image is another one', function (string $containerImage, string $localImage, bool $recreated) {
+    $server = useErrorPageProxy($this->server, ProxyTypes::TRAEFIK->value);
+    $server->user = 'root';
+    $server->save();
+    $server->setupProxyErrorPageContainer();
+    $command = collect(errorPageScriptLines())->sole(fn (string $line) => str_contains($line, 'docker image inspect'));
+
+    // A docker stub: `docker inspect` prints the image of the container, `docker image inspect` the image of
+    // the local tag (an empty line when it is missing, as Docker does), and `docker rm` is recorded.
+    $bin = sys_get_temp_dir().'/coolify-error-page-'.bin2hex(random_bytes(8));
+    mkdir($bin);
+    file_put_contents("$bin/docker", <<<SH
+        #!/bin/sh
+        case "\$1" in
+            inspect) echo "$containerImage" ;;
+            image) echo "$localImage" ;;
+            rm) echo "\$*" > "$bin/removed" ;;
+        esac
+        SH);
+    chmod("$bin/docker", 0755);
+
+    try {
+        exec('PATH='.escapeshellarg("$bin:".getenv('PATH')).' bash -c '.escapeshellarg($command));
+
+        expect(file_exists("$bin/removed"))->toBe($recreated);
+    } finally {
+        array_map('unlink', glob("$bin/*"));
+        rmdir($bin);
+    }
+})->with([
+    'same image' => ['sha256:new', 'sha256:new', false],
+    'older image' => ['sha256:old', 'sha256:new', true],
+    'no local tag' => ['sha256:old', '', false],
+]);
+
+it('pulls the error page image right after the proxy image', function () {
+    $server = useErrorPageProxy($this->server, ProxyTypes::TRAEFIK->value);
+    $commands = StartProxy::startCommands($server);
+
+    $proxyPull = $commands->search(fn (string $command) => str_contains($command, 'docker compose') && str_ends_with($command, ' pull'));
+    $proxyStop = $commands->search(fn (string $command) => str_contains($command, 'docker rm -f coolify-proxy '));
+
+    expect($proxyPull)->toBeInt()
+        ->and($commands[$proxyPull + 1])->toEndWith('docker pull -q busybox:musl || true')
+        ->and($proxyPull + 1)->toBeLessThan($proxyStop);
+});
+
+it('does not pull the error page image when nothing shows the page', function () {
+    $server = useErrorPageProxy($this->server, ProxyTypes::TRAEFIK->value, ['redirect_url' => 'https://example.com']);
+
+    expect(StartProxy::startCommands($server)->implode("\n"))->not->toContain('busybox');
+});
 
 it('pushes the custom page and falls back to the default page after a reset', function () {
     $server = useErrorPageProxy($this->server, ProxyTypes::TRAEFIK->value);
